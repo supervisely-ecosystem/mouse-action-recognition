@@ -1,4 +1,5 @@
 import os
+import supervisely_integration.train.sdk_compat  # noqa: F401
 from supervisely_integration.train.trainer import TrainAppMVD
 from supervisely_integration.train.scripts.training import finetune, get_train_args
 
