@@ -12,6 +12,7 @@ from supervisely import (
     ProjectInfo,
 )
 from supervisely.nn.training.train_app import TrainApp
+from supervisely.project.download import _get_cache_dir, get_dataset_path
 import supervisely.io.fs as sly_fs
 
 import supervisely_integration.train.scripts.benchmark as mvd_benchmark
@@ -53,6 +54,56 @@ class TrainAppMVD(TrainApp):
     # def _download_project(self):
     #     self._read_project()
     # -------------------------------- #
+
+    def _download_project(self):
+        super()._download_project()
+        try:
+            self._redownload_incomplete_videos()
+        except Exception:
+            logger.warning("Could not check downloaded videos against the server", exc_info=True)
+
+    def _redownload_incomplete_videos(self):
+        """
+        The project cache is reused when a dataset's item list matches the server, even if a
+        video in it was only partly downloaded. Re-download every video whose local size differs
+        from the server's, and put the full copy back into the cache for the next run.
+        """
+        dataset_infos = [ds for _, ds in self._api.dataset.tree(self.project_id)]
+        redownloaded = []
+        for ds_info in dataset_infos:
+            ds_path = get_dataset_path(self._api, dataset_infos, ds_info.id)
+            video_dir = os.path.join(self.project_dir, ds_path, "video")
+            if not sly_fs.dir_exists(video_dir):
+                continue
+            cache_video_dir = os.path.join(
+                _get_cache_dir(self.project_info.id, ds_path), "video"
+            )
+            for info in self._api.video.get_list(ds_info.id):
+                local_path = os.path.join(video_dir, info.name)
+                expected_size = int((info.file_meta or {}).get("size") or 0)
+                if expected_size == 0 or not os.path.isfile(local_path):
+                    continue
+                local_size = os.path.getsize(local_path)
+                if local_size == expected_size:
+                    continue
+                logger.warning(
+                    f"Video {ds_path}/{info.name} is incomplete "
+                    f"({local_size} of {expected_size} bytes). Downloading it again"
+                )
+                self._api.video.download_path(info.id, local_path)
+                if os.path.getsize(local_path) != expected_size:
+                    logger.warning(
+                        f"Video {ds_path}/{info.name} still differs from the server after download"
+                    )
+                    continue
+                cache_path = os.path.join(cache_video_dir, info.name)
+                if os.path.isfile(cache_path):
+                    sly_fs.copy_file(local_path, cache_path)
+                redownloaded.append(f"{ds_path}/{info.name}")
+        if redownloaded:
+            logger.info(
+                f"Downloaded {len(redownloaded)} incomplete videos again: {redownloaded}"
+            )
 
     def _split_project(self):
         val_ratio = self.hyperparameters["val_ratio"]
@@ -150,12 +201,15 @@ class TrainAppMVD(TrainApp):
         all_ground_truth = {}
         video_lengths = {}
         all_results = {}
+        skipped_videos = []
         for video_name, video_path, ann_path in test_dataset.items():
             predictions_path = Path(pred_dir) / Path(f"{video_name}.json")
             if not predictions_path.exists():
-                raise FileNotFoundError(
-                    f"Predictions file not found: {predictions_path}"
+                logger.warning(
+                    f"No predictions for test video {video_name!r}. It is left out of the benchmark"
                 )
+                skipped_videos.append(video_name)
+                continue
 
             benchmark_results_path = (
                 Path(benchmark_dir)
@@ -206,6 +260,15 @@ class TrainAppMVD(TrainApp):
             all_predictions[video_key] = predictions
             all_ground_truth[video_key] = ground_truth
             video_lengths[video_key] = num_frames
+
+        if len(all_predictions) == 0:
+            raise RuntimeError("None of the test videos could be predicted")
+        if skipped_videos:
+            logger.warning(
+                f"Benchmark covers {len(all_predictions)} of "
+                f"{len(all_predictions) + len(skipped_videos)} test videos. "
+                f"Left out: {skipped_videos}"
+            )
 
         # Evaluate frame-level metrics
         from src.benchmark.benchmark import evaluate_dataset_micro_average

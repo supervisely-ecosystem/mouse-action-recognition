@@ -59,17 +59,20 @@ def inference_directory(
         for video_name in all_videos:
             video_path = os.path.join(input_dir, video_name)
             if os.path.isfile(video_path):
-                inference_video(
-                    video_path,
-                    video_name,
-                    output_dir,
-                    output_meta,
-                    tag_names,
-                    model,
-                    opts,
-                    model_meta,
-                    progress_bar_secondary,
-                )
+                try:
+                    inference_video(
+                        video_path,
+                        video_name,
+                        output_dir,
+                        output_meta,
+                        tag_names,
+                        model,
+                        opts,
+                        model_meta,
+                        progress_bar_secondary,
+                    )
+                except Exception as e:
+                    logger.warning(f"Skipping test video {video_name!r}: {e}")
             pbar.update(1)
         progress_bar_main.hide()
 
