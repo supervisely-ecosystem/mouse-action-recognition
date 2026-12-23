@@ -2,6 +2,7 @@
 	"type": "app",
 	"version": "2.0.0",
 	"name": "Mouse action recognition",
+	"community_agent": false,
 	"entrypoint": "PYTHONPATH=/app/repo python3 src/app/main.py",
     "headless": true,
 	"categories": ["neural network", "videos", "mouse action recognition", "framework:MVD"],
